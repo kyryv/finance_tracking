@@ -233,8 +233,8 @@ function renderCash() {
     const hit = el('rect', { x: pad.l + band * i + 2, y: pad.t - 14, width: band - 4, height: ih + 14 + pad.b, rx: 8,
       class: 'col-hit' + (period === r.m ? ' sel' : ''), tabindex: 0, role: 'button',
       'aria-label': `${mLong(r.m)}: spent ${money(r.spent, 0)}, earned ${money(r.Income, 0)}` }, svg);
-    hit.addEventListener('mousemove', e => showTip(e, cashTip(r)));
-    hit.addEventListener('mouseleave', hideTip);
+    hit.addEventListener('pointermove', e => showTip(e, cashTip(r)));
+    hit.addEventListener('pointerleave', hideTip);
     hit.addEventListener('click', () => setPeriod(period === r.m ? 'all' : r.m));
     hit.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPeriod(period === r.m ? 'all' : r.m); } });
 
@@ -341,7 +341,9 @@ function renderCats() {
       : arcPath(cx, cy, r0, r1, a, a + sweep);
     const path = el('path', { d, fill: s.color, class: 'slice', 'data-i': i }, svg);
     s.mid = a + sweep / 2;
-    path.addEventListener('pointermove', e => { focusSlice(i); showTip(e, sliceTip(s, total)); });
+    const show = e => { focusSlice(i); showTip(e, sliceTip(s, total)); };
+    path.addEventListener('pointermove', show);
+    path.addEventListener('pointerdown', show);
     path.addEventListener('pointerleave', () => { focusSlice(-1); hideTip(); });
     a += sweep;
   });
@@ -431,9 +433,11 @@ function renderSavings() {
       el('polyline', { points: known.map((s, i) => `${px(i)},${py(s.amount)}`).join(' '), class: 'spark' }, svg);
       const lastV = known[known.length - 1].amount;
       el('circle', { cx: px(known.length - 1), cy: py(lastV), r: 4.5, class: 'spark-end' }, svg);
-      div.addEventListener('mousemove', e => showTip(e, `<div class="t-title">${names[c] || c} (${c})</div>` +
-        known.map(s => `<div class="t-row"><span>${mShort(s.month)} ${s.month.slice(0, 4)}</span><b>${money(s.amount)}</b></div>`).join('')));
-      div.addEventListener('mouseleave', hideTip);
+      const show = e => showTip(e, `<div class="t-title">${names[c] || c} (${c})</div>` +
+        known.map(s => `<div class="t-row"><span>${mShort(s.month)} ${s.month.slice(0, 4)}</span><b>${money(s.amount)}</b></div>`).join(''));
+      div.addEventListener('pointermove', show);
+      div.addEventListener('pointerdown', show);
+      div.addEventListener('pointerleave', hideTip);
     }
   }
   $('sav-sub').textContent = period === 'all' ? 'Latest balances, end of month' : `Balances as of ${mLong(period)}`;
@@ -631,12 +635,15 @@ function startEdit(id) {
   $('f-submit').textContent = 'Save';
   $('f-cancel').hidden = false;
   $('add-form').classList.add('editing');
+  $('sheet-title').textContent = 'Edit entry';
   renderEntries();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-  $('f-item').focus();
+  if (isPhone()) openSheet();
+  else { window.scrollTo({ top: 0, behavior: 'smooth' }); $('f-item').focus(); }
 }
 function cancelEdit() {
   editingId = null;
+  closeSheet();
+  $('sheet-title').textContent = 'New entry';
   $('f-submit').textContent = 'Add';
   $('f-cancel').hidden = true;
   $('add-form').classList.remove('editing');
@@ -647,7 +654,24 @@ function cancelEdit() {
   renderEntries();
 }
 $('f-cancel').addEventListener('click', cancelEdit);
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && editingId) cancelEdit(); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (editingId) cancelEdit(); else closeSheet();
+});
+
+// On phones the add form is a bottom sheet opened by the round + button.
+const isPhone = () => matchMedia('(max-width: 700px)').matches;
+function openSheet() {
+  document.body.classList.add('sheet-open');
+  $('sheet-backdrop').hidden = false;
+}
+function closeSheet() {
+  document.body.classList.remove('sheet-open');
+  $('sheet-backdrop').hidden = true;
+}
+$('fab').addEventListener('click', () => { openSheet(); setTimeout(() => $('f-item').focus(), 250); });
+$('sheet-close').addEventListener('click', () => { if (editingId) cancelEdit(); else closeSheet(); });
+$('sheet-backdrop').addEventListener('click', () => { if (editingId) cancelEdit(); else closeSheet(); });
 $('f-month').addEventListener('change', () => { if (!editingId) prefillDay(); });
 
 $('add-form').addEventListener('submit', async e => {
@@ -673,19 +697,27 @@ $('add-form').addEventListener('submit', async e => {
       $('f-item').value = '';
       $('f-amount').value = '';
       toast(`Added to ${mLong(body.month)}`);
+      if (isPhone()) closeSheet();
     }
     await load();
-    $('f-item').focus();
+    if (!isPhone()) $('f-item').focus();
   } catch (err) { toast(err.message, true); }
 });
 
 // ---------------------------------------------------------------------------
 // Tooltip
 // ---------------------------------------------------------------------------
+// On touch screens a tap shows the tooltip and it fades out by itself.
+let tipTouchUntil = 0;
 function showTip(e, html) {
   const t = $('tip');
   t.innerHTML = html;
   t.hidden = false;
+  clearTimeout(showTip.timer);
+  if (e.pointerType === 'touch') {
+    tipTouchUntil = Date.now() + 2500;
+    showTip.timer = setTimeout(() => { t.hidden = true; }, 2500);
+  }
   const r = t.getBoundingClientRect();
   let x = e.clientX + 14, y = e.clientY + 14;
   if (x + r.width > innerWidth - 8) x = e.clientX - r.width - 14;
@@ -693,7 +725,8 @@ function showTip(e, html) {
   t.style.left = Math.max(8, x) + 'px';
   t.style.top = Math.max(8, y) + 'px';
 }
-function hideTip() { $('tip').hidden = true; }
+function hideTip() { if (Date.now() > tipTouchUntil) $('tip').hidden = true; }
+addEventListener('scroll', () => { tipTouchUntil = 0; $('tip').hidden = true; }, { passive: true });
 
 // ---------------------------------------------------------------------------
 // Footer, heartbeat, boot

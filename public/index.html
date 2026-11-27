@@ -2,10 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finance Tracker</title>
-<link rel="icon" href="/icon.svg">
-<link rel="stylesheet" href="/style.css">
+<meta name="theme-color" content="#f6f6f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Finance">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="offline" class="offline" hidden>The app has stopped. Double-click <b>Finance Tracker</b> on your desktop to open it again.</div>
@@ -13,14 +20,19 @@
 <main>
   <header class="top">
     <div class="brand">
-      <img src="/icon.svg" alt="" width="28" height="28">
+      <img src="icon.svg" alt="" width="28" height="28">
       <h1>Finance</h1>
     </div>
     <nav class="periods" id="periods" aria-label="Period"></nav>
   </header>
 
   <!-- Quick add -------------------------------------------------------- -->
+  <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
   <form class="card add" id="add-form" autocomplete="off">
+    <div class="sheet-head">
+      <h2 id="sheet-title">New entry</h2>
+      <button type="button" class="ghost small" id="sheet-close" aria-label="Close">Close</button>
+    </div>
     <div class="add-grid">
       <label class="f f-month"><span>Month</span><input type="month" id="f-month" required></label>
       <label class="f f-day"><span>Day</span><input type="number" id="f-day" min="1" max="31" placeholder="–"></label>
@@ -50,7 +62,7 @@
       <div class="card-head">
         <div>
           <h2>Cashflow by month</h2>
-          <p class="hint">Click a month to focus on it</p>
+          <p class="hint">Select a month to focus on it</p>
         </div>
         <div class="legend" id="cash-legend"></div>
       </div>
@@ -118,7 +130,7 @@
     <div class="foot-actions">
       <button class="ghost small" id="btn-backup">Back up now</button>
       <button class="ghost small" id="btn-folder">Open data folder</button>
-      <a class="btn ghost small" href="/api/export.csv" download>Export to Excel (CSV)</a>
+      <a class="btn ghost small" href="api/export.csv" download>Export to Excel (CSV)</a>
     </div>
   </footer>
 </main>
@@ -139,9 +151,13 @@
   </form>
 </dialog>
 
+<button class="fab" id="fab" type="button" aria-label="Add entry">
+  <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+</button>
+
 <div class="tip" id="tip" role="tooltip" hidden></div>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script src="/app.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
