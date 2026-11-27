@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finance Tracker</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="offline" class="offline" hidden>The app has stopped. Double-click <b>Finance Tracker</b> on your desktop to open it again.</div>
+
+<main>
+  <header class="top">
+    <div class="brand">
+      <img src="/icon.svg" alt="" width="28" height="28">
+      <h1>Finance</h1>
+    </div>
+    <nav class="periods" id="periods" aria-label="Period"></nav>
+  </header>
+
+  <!-- Quick add -------------------------------------------------------- -->
+  <form class="card add" id="add-form" autocomplete="off">
+    <div class="add-grid">
+      <label class="f f-month"><span>Month</span><input type="month" id="f-month" required></label>
+      <label class="f f-day"><span>Day</span><input type="number" id="f-day" min="1" max="31" placeholder="–"></label>
+      <label class="f f-item"><span>What</span><input id="f-item" placeholder="e.g. Groceries at Lidl" maxlength="200" required list="item-suggest"></label>
+      <label class="f f-cat"><span>Category</span><select id="f-category" required></select></label>
+      <div class="f f-kind"><span>Type</span>
+        <div class="seg" id="f-kind" role="radiogroup" aria-label="Type">
+          <button type="button" data-kind="Surviving" role="radio">Surviving</button>
+          <button type="button" data-kind="Living" role="radio">Living</button>
+        </div>
+      </div>
+      <label class="f f-amt"><span>Amount, CZK</span><input type="number" id="f-amount" min="0" step="0.01" inputmode="decimal" placeholder="0" required></label>
+      <div class="f f-go">
+        <button type="submit" class="primary" id="f-submit">Add</button>
+        <button type="button" class="ghost" id="f-cancel" hidden>Cancel</button>
+      </div>
+    </div>
+    <datalist id="item-suggest"></datalist>
+  </form>
+
+  <!-- Headline numbers --------------------------------------------------- -->
+  <section class="tiles" id="tiles" aria-label="Summary"></section>
+
+  <!-- Charts ------------------------------------------------------------- -->
+  <section class="grid2">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Cashflow by month</h2>
+          <p class="hint">Click a month to focus on it</p>
+        </div>
+        <div class="legend" id="cash-legend"></div>
+      </div>
+      <div class="chart" id="cash-chart"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Where it went</h2>
+          <p class="hint" id="cat-sub"></p>
+        </div>
+        <div class="legend">
+          <span><i class="key s"></i>Surviving</span>
+          <span><i class="key l"></i>Living</span>
+        </div>
+      </div>
+      <div id="cat-chart" class="cats"></div>
+    </div>
+  </section>
+
+  <!-- Savings ------------------------------------------------------------ -->
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Savings &amp; emergency fund</h2>
+        <p class="hint" id="sav-sub">Balance at the end of each month</p>
+      </div>
+      <button class="ghost small" id="sav-edit">Update balances</button>
+    </div>
+    <form id="sav-form" class="sav-form" hidden>
+      <label class="f"><span>Month</span><input type="month" id="sav-month" required></label>
+      <div id="sav-inputs" class="sav-inputs"></div>
+      <label class="f"><span>Add currency</span><input id="sav-newcur" maxlength="3" placeholder="USD"></label>
+      <div class="f f-go"><button class="primary" type="submit">Save</button><button class="ghost" type="button" id="sav-cancel">Cancel</button></div>
+    </form>
+    <div class="sav-tiles" id="sav-tiles"></div>
+  </section>
+
+  <!-- Entries ------------------------------------------------------------ -->
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <h2>Entries</h2>
+        <p class="hint" id="entries-sub"></p>
+      </div>
+      <div class="entry-tools">
+        <input id="search" type="search" placeholder="Search" aria-label="Search entries">
+        <div class="seg" id="kind-filter" role="radiogroup" aria-label="Filter by type">
+          <button type="button" data-kind="" class="on">All</button>
+          <button type="button" data-kind="Surviving">Surviving</button>
+          <button type="button" data-kind="Living">Living</button>
+          <button type="button" data-kind="Income">Income</button>
+        </div>
+      </div>
+    </div>
+    <div id="entries"></div>
+  </section>
+
+  <footer class="foot">
+    <div>
+      <div>Saved on this PC: <code id="data-file"></code></div>
+      <div class="hint" id="backup-info"></div>
+    </div>
+    <div class="foot-actions">
+      <button class="ghost small" id="btn-backup">Back up now</button>
+      <button class="ghost small" id="btn-folder">Open data folder</button>
+      <a class="btn ghost small" href="/api/export.csv" download>Export to Excel (CSV)</a>
+    </div>
+  </footer>
+</main>
+
+<dialog id="cat-dialog">
+  <form method="dialog" id="cat-form">
+    <h3>New category</h3>
+    <label class="f"><span>Name</span><input id="cat-name" maxlength="60" required></label>
+    <label class="f"><span>Type</span>
+      <select id="cat-kind">
+        <option>Living</option><option>Surviving</option><option>Income</option>
+      </select>
+    </label>
+    <div class="row-end">
+      <button class="ghost" value="cancel" formnovalidate>Cancel</button>
+      <button class="primary" value="ok">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="tip" id="tip" role="tooltip" hidden></div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

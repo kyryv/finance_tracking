@@ -1,0 +1,12 @@
+# Personal data: never commit
+data/
+*.db
+*.db-journal
+*.sqlite
+finance-backup-*.json
+*.csv
+
+node_modules/
+.firebase/
+.DS_Store
+Thumbs.db
