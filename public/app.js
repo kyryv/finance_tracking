@@ -284,35 +284,108 @@ function cashTip(r) {
 // ---------------------------------------------------------------------------
 // Category ranking
 // ---------------------------------------------------------------------------
+// Pie of spending by category. Colours follow the category, not its rank this
+// month: the 7 biggest categories of all time own a colour slot each, and slices
+// are always drawn in slot order (so only validated neighbour pairs ever touch).
+// Everything else folds into a grey "Other" slice, drawn last.
+const PIE_SLOTS = 7;
+
+function pieSlots() {
+  const all = new Map();
+  for (const t of data.transactions) {
+    if (t.kind === 'Income') continue;
+    const name = catById(t.category_id)?.name || '?';
+    all.set(name, (all.get(name) || 0) + t.amount);
+  }
+  return [...all.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, PIE_SLOTS).map(([n]) => n);
+}
+
+function arcPath(cx, cy, r0, r1, a0, a1) {
+  const p = (r, a) => [cx + r * Math.sin(a), cy - r * Math.cos(a)];
+  const large = a1 - a0 > Math.PI ? 1 : 0;
+  const [x0, y0] = p(r1, a0), [x1, y1] = p(r1, a1), [x2, y2] = p(r0, a1), [x3, y3] = p(r0, a0);
+  return `M${x0},${y0} A${r1},${r1} 0 ${large} 1 ${x1},${y1} L${x2},${y2} A${r0},${r0} 0 ${large} 0 ${x3},${y3} Z`;
+}
+
 function renderCats() {
+  const slots = pieSlots();
   const map = new Map();
   for (const t of data.transactions) {
     if (t.kind === 'Income' || !inPeriod(t)) continue;
-    const key = t.category_id + '|' + t.kind;
-    const c = map.get(key) || { name: catById(t.category_id)?.name || '?', kind: t.kind, amount: 0, count: 0 };
-    c.amount += t.amount; c.count++;
-    map.set(key, c);
+    const name = catById(t.category_id)?.name || '?';
+    const c = map.get(name) || { name, amount: 0, count: 0, kinds: new Set() };
+    c.amount += t.amount; c.count++; c.kinds.add(t.kind);
+    map.set(name, c);
   }
-  const cats = [...map.values()].filter(c => c.amount > 0).sort((a, b) => b.amount - a.amount);
-  const total = cats.reduce((s, c) => s + c.amount, 0);
+  const total = [...map.values()].reduce((s, c) => s + c.amount, 0);
   $('cat-sub').textContent = period === 'all' ? 'All months, by category' : `${mLong(period)}, by category`;
-  if (!cats.length) { $('cat-chart').innerHTML = `<div class="empty">No spending recorded for this period yet.</div>`; return; }
-  const max = cats[0].amount;
-  $('cat-chart').innerHTML = cats.map((c, i) => `
-    <div class="cat" data-i="${i}">
-      <span class="name">${esc(c.name)}</span>
-      <span class="track"><span class="fill" style="width:${(c.amount / max * 100).toFixed(1)}%;background:var(--${c.kind === 'Surviving' ? 's' : 'l'})"></span></span>
-      <span class="amt">${money(c.amount, 0)}<small>${Math.round(c.amount / total * 100)}%</small></span>
-    </div>`).join('');
-  $('cat-chart').querySelectorAll('.cat').forEach(row => {
-    const c = cats[+row.dataset.i];
-    row.addEventListener('mousemove', e => showTip(e, `
-      <div class="t-title">${esc(c.name)}</div>
-      <div class="t-row"><span><i class="key ${c.kind === 'Surviving' ? 's' : 'l'}"></i>${c.kind}</span><b>${money(c.amount)} CZK</b></div>
-      <div class="t-row"><span>Share of spending</span><b>${(c.amount / total * 100).toFixed(1)}%</b></div>
-      <div class="t-row"><span>Entries</span><b>${c.count}</b></div>`));
-    row.addEventListener('mouseleave', hideTip);
+  const box = $('cat-chart');
+  if (!total) { box.innerHTML = `<div class="empty">No spending recorded for this period yet.</div>`; return; }
+
+  const slices = slots.filter(n => map.get(n)?.amount > 0)
+    .map(n => ({ ...map.get(n), color: `var(--c${slots.indexOf(n) + 1})` }));
+  const rest = [...map.values()].filter(c => !slots.includes(c.name) && c.amount > 0).sort((a, b) => b.amount - a.amount);
+  if (rest.length) {
+    slices.push({ name: 'Other', other: rest, color: 'var(--c-other)', kinds: new Set(),
+      amount: rest.reduce((s, c) => s + c.amount, 0), count: rest.reduce((s, c) => s + c.count, 0) });
+  }
+
+  const S = 200, cx = S / 2, cy = S / 2, r1 = 96, r0 = 62;
+  const svg = el('svg', { viewBox: `0 0 ${S} ${S}`, class: 'pie', role: 'img',
+    'aria-label': 'Spending by category: ' + slices.map(s => `${s.name} ${Math.round(s.amount / total * 100)}%`).join(', ') });
+  let a = 0;
+  slices.forEach((s, i) => {
+    const sweep = (s.amount / total) * Math.PI * 2;
+    const d = slices.length === 1
+      ? arcPath(cx, cy, r0, r1, 0, Math.PI) + arcPath(cx, cy, r0, r1, Math.PI, Math.PI * 2 - 1e-6)
+      : arcPath(cx, cy, r0, r1, a, a + sweep);
+    const path = el('path', { d, fill: s.color, class: 'slice', 'data-i': i }, svg);
+    s.mid = a + sweep / 2;
+    path.addEventListener('pointermove', e => { focusSlice(i); showTip(e, sliceTip(s, total)); });
+    path.addEventListener('pointerleave', () => { focusSlice(-1); hideTip(); });
+    a += sweep;
   });
+  const t1 = el('text', { x: cx, y: cy - 2, 'text-anchor': 'middle', class: 'pie-total' }, svg);
+  t1.textContent = compact(total);
+  const t2 = el('text', { x: cx, y: cy + 16, 'text-anchor': 'middle', class: 'pie-label' }, svg);
+  t2.textContent = 'CZK spent';
+
+  const legend = document.createElement('div');
+  legend.className = 'pie-legend';
+  legend.innerHTML = slices.map((s, i) => `
+    <div class="pl-row" data-i="${i}">
+      <i class="swatch" style="background:${s.color}"></i>
+      <span class="pl-name">${esc(s.name)}${s.other ? '' : [...s.kinds].map(k => `<span class="tag ${k[0]}" title="${k}">${k[0]}</span>`).join('')}</span>
+      <span class="pl-amt">${money(s.amount, 0)}</span>
+      <span class="pl-pct">${Math.round(s.amount / total * 100)}%</span>
+    </div>
+    ${s.other ? `<div class="pl-other">${s.other.map(o => `${esc(o.name)} ${money(o.amount, 0)}`).join(' · ')}</div>` : ''}`).join('');
+  legend.querySelectorAll('.pl-row').forEach(row => {
+    const i = +row.dataset.i;
+    row.addEventListener('pointerenter', () => focusSlice(i));
+    row.addEventListener('pointerleave', () => focusSlice(-1));
+  });
+
+  box.innerHTML = '';
+  const wrap = document.createElement('div');
+  wrap.className = 'pie-wrap';
+  wrap.appendChild(svg);
+  box.append(wrap, legend);
+
+  function focusSlice(i) {
+    box.classList.toggle('focusing', i >= 0);
+    box.querySelectorAll('.slice').forEach(p => p.classList.toggle('on', +p.dataset.i === i));
+    box.querySelectorAll('.pl-row').forEach(r => r.classList.toggle('on', +r.dataset.i === i));
+  }
+}
+
+function sliceTip(s, total) {
+  const head = `<div class="t-title">${esc(s.name)}</div>
+    <div class="t-row"><span>Amount</span><b>${money(s.amount)} CZK</b></div>
+    <div class="t-row"><span>Share of spending</span><b>${(s.amount / total * 100).toFixed(1)}%</b></div>
+    <div class="t-row"><span>Entries</span><b>${s.count}</b></div>`;
+  if (!s.other) return head;
+  return head + '<hr>' + s.other.map(o => `<div class="t-row"><span>${esc(o.name)}</span><b>${money(o.amount, 0)}</b></div>`).join('');
 }
 
 // ---------------------------------------------------------------------------
