@@ -1,0 +1,55 @@
+rules_version = '2';
+
+// Each signed-in person can read and write only their own data under users/{uid}.
+// Writes are checked so a bug in the app cannot store malformed records.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+    function isMonth(v) {
+      return v is string && v.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
+    }
+    function isKind(v) {
+      return v in ['Surviving', 'Living', 'Income'];
+    }
+
+    match /users/{uid} {
+      allow read, write: if isOwner(uid);
+
+      match /transactions/{id} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && request.resource.data.keys().hasOnly(['month', 'day', 'item', 'categoryId', 'kind', 'amount', 'note', 'createdAt', 'updatedAt'])
+          && isMonth(request.resource.data.month)
+          && (request.resource.data.get('day', null) == null
+              || (request.resource.data.day is int && request.resource.data.day >= 1 && request.resource.data.day <= 31))
+          && request.resource.data.item is string
+          && request.resource.data.item.size() > 0 && request.resource.data.item.size() <= 200
+          && request.resource.data.categoryId is string
+          && isKind(request.resource.data.kind)
+          && request.resource.data.amount is number && request.resource.data.amount >= 0
+          && request.resource.data.get('note', '') is string && request.resource.data.get('note', '').size() <= 500;
+      }
+
+      match /categories/{id} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && request.resource.data.keys().hasOnly(['name', 'kind', 'sort'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60
+          && isKind(request.resource.data.kind);
+      }
+
+      match /savings/{id} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && request.resource.data.keys().hasOnly(['month', 'currency', 'amount'])
+          && isMonth(request.resource.data.month)
+          && request.resource.data.currency is string && request.resource.data.currency.matches('^[A-Z]{3}$')
+          && request.resource.data.amount is number && request.resource.data.amount >= 0;
+      }
+    }
+  }
+}

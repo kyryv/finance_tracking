@@ -1,4 +1,4 @@
-'use strict';
+import * as store from './store.js';
 
 // ---------------------------------------------------------------------------
 // State & helpers
@@ -51,21 +51,30 @@ function toast(msg, isErr) {
   toast.timer = setTimeout(() => { t.hidden = true; }, isErr ? 4500 : 1800);
 }
 
-async function api(method, url, body) {
-  const res = await fetch(url, {
-    method,
-    headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' },
-    body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error || res.statusText);
-  return json;
+// Called by the store whenever anything changes (here or on another device).
+function receive(next) {
+  data = next;
+  if (period !== 'all' && !allMonths().includes(period)) period = 'all';
+  if (editingId && !data.transactions.some(t => t.id === editingId)) cancelEdit();
+  render();
 }
 
-async function load() {
-  data = await api('GET', '/api/data');
-  if (period !== 'all' && !allMonths().includes(period)) period = 'all';
-  render();
+// Same checks as the database rules, so mistakes are explained before saving.
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+function parseEntry(b) {
+  if (!MONTH_RE.test(b.month || '')) throw new Error('Pick a month');
+  const day = b.day === '' || b.day === null || b.day === undefined ? null : Number(b.day);
+  if (day !== null && !(Number.isInteger(day) && day >= 1 && day <= 31)) throw new Error('Day must be 1–31');
+  const item = String(b.item || '').trim().slice(0, 200);
+  if (!item) throw new Error('Describe what it was');
+  const cat = catById(b.category_id);
+  if (!cat) throw new Error('Pick a category');
+  const k = cat.kind === 'Income' ? 'Income' : (b.kind === 'Surviving' || b.kind === 'Living' ? b.kind : cat.kind);
+  const raw = String(b.amount ?? '').replace(',', '.');
+  const amount = Number(raw);
+  if (raw === '' || !Number.isFinite(amount) || amount < 0) throw new Error('Amount must be a number, 0 or more');
+  return { month: b.month, day, item, category_id: cat.id, kind: k, amount: Math.round(amount * 100) / 100,
+    note: String(b.note || '').trim().slice(0, 500) };
 }
 
 // ---------------------------------------------------------------------------
@@ -472,10 +481,19 @@ $('sav-form').addEventListener('submit', async e => {
   const nc = $('sav-newcur').value.trim().toUpperCase();
   if (nc) balances[nc] = balances[nc] ?? 0;
   try {
-    await api('PUT', `/api/savings/${$('sav-month').value}`, { balances });
+    const month = $('sav-month').value;
+    if (!MONTH_RE.test(month)) throw new Error('Pick a month');
+    const clean = {};
+    for (const [cur, v] of Object.entries(balances)) {
+      if (!/^[A-Z]{3}$/.test(cur)) throw new Error('Currency must be a 3-letter code like EUR');
+      if (v === null) { clean[cur] = null; continue; }
+      const n = Number(String(v).replace(',', '.'));
+      if (!Number.isFinite(n) || n < 0) throw new Error(`${cur} must be a number, 0 or more`);
+      clean[cur] = Math.round(n * 100) / 100;
+    }
+    store.setSavings(month, clean);
     $('sav-newcur').value = '';
     $('sav-form').hidden = true;
-    await load();
     toast('Balances saved');
   } catch (err) { toast(err.message, true); }
 });
@@ -488,7 +506,7 @@ function renderEntries() {
   const list = data.transactions.filter(t => inPeriod(t)
     && (!kindFilter || t.kind === kindFilter)
     && (!q || t.item.toLowerCase().includes(q) || (catById(t.category_id)?.name || '').toLowerCase().includes(q) || t.note.toLowerCase().includes(q)))
-    .sort((a, b) => b.month.localeCompare(a.month) || (b.day || 0) - (a.day || 0) || b.id - a.id);
+    .sort((a, b) => b.month.localeCompare(a.month) || (b.day || 0) - (a.day || 0) || (b.created || 0) - (a.created || 0));
 
   const shown = list.slice(0, entryLimit);
   const total = list.reduce((s, t) => s + (t.kind === 'Income' ? 0 : t.amount), 0);
@@ -525,22 +543,19 @@ $('entries').addEventListener('click', async e => {
   const del = e.target.closest('[data-del]');
   if (del) {
     e.stopPropagation();
-    const t = data.transactions.find(x => x.id === +del.dataset.del);
+    const t = data.transactions.find(x => x.id === del.dataset.del);
     if (!t || !confirm(`Delete “${t.item}” (${money(t.amount)} CZK)?`)) return;
-    try {
-      await api('DELETE', `/api/transactions/${t.id}`);
-      if (editingId === t.id) cancelEdit();
-      await load();
-      toast('Deleted');
-    } catch (err) { toast(err.message, true); }
+    if (editingId === t.id) cancelEdit();
+    store.deleteTransaction(t.id);
+    toast('Deleted');
     return;
   }
   const row = e.target.closest('.entry');
-  if (row) startEdit(+row.dataset.id);
+  if (row) startEdit(row.dataset.id);
 });
 $('entries').addEventListener('keydown', e => {
   const row = e.target.closest('.entry');
-  if (row && e.key === 'Enter' && e.target === row) startEdit(+row.dataset.id);
+  if (row && e.key === 'Enter' && e.target === row) startEdit(row.dataset.id);
 });
 $('search').addEventListener('input', e => { search = e.target.value; entryLimit = 80; renderEntries(); });
 $('kind-filter').addEventListener('click', e => {
@@ -561,13 +576,15 @@ function fillCategories() {
   sel.innerHTML = groups.map(g => `<optgroup label="${g}">` +
     data.categories.filter(c => c.kind === g).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('') +
     `</optgroup>`).join('') + `<option value="new">+ New category…</option>`;
-  if (prev && prev !== 'new' && catById(+prev)) sel.value = prev;
+  let force = !fillCategories.done;
+  if (pendingCatId && catById(pendingCatId)) { sel.value = pendingCatId; pendingCatId = null; force = true; }
+  else if (prev && prev !== 'new' && catById(prev)) sel.value = prev;
   else {
     const g = data.categories.find(c => c.name === 'Groceries') || data.categories[0];
     if (g) sel.value = g.id;
   }
-  syncKind(!fillCategories.done);
-  fillCategories.done = true;
+  syncKind(force);
+  fillCategories.done = data.categories.length > 0;
   const items = [...new Set(data.transactions.slice().reverse().map(t => t.item).filter(i => i !== "I don't remember"))].slice(0, 200);
   $('item-suggest').innerHTML = items.map(i => `<option value="${esc(i)}">`).join('');
 }
@@ -581,7 +598,7 @@ function setKind(k) {
   });
 }
 function syncKind(force) {
-  const c = catById(+$('f-category').value);
+  const c = catById($('f-category').value);
   if (!c) return;
   const isIncome = c.kind === 'Income';
   $('f-kind').setAttribute('aria-disabled', isIncome);
@@ -608,14 +625,18 @@ $('cat-form').addEventListener('submit', async e => {
   if (e.submitter?.value !== 'ok') return;
   e.preventDefault();
   try {
-    const { id } = await api('POST', '/api/categories', { name: $('cat-name').value, kind: $('cat-kind').value });
+    const name = $('cat-name').value.trim().slice(0, 60);
+    const k = $('cat-kind').value;
+    if (!name) throw new Error('Category name is required');
+    if (!store.KINDS.includes(k)) throw new Error('Pick Surviving, Living or Income');
+    if (data.categories.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error('That category already exists');
+    const sort = Math.max(0, ...data.categories.map(c => c.sort ?? 0)) + 1;
+    pendingCatId = store.addCategory(name, k, sort);
     $('cat-dialog').close();
-    await load();
-    $('f-category').value = id;
-    syncKind(true);
     toast('Category created');
   } catch (err) { toast(err.message, true); }
 });
+let pendingCatId = null;
 
 function prefillDay() {
   $('f-day').value = $('f-month').value === nowMonth() ? new Date().getDate() : '';
@@ -680,26 +701,25 @@ $('add-form').addEventListener('submit', async e => {
     month: $('f-month').value,
     day: $('f-day').value,
     item: $('f-item').value,
-    category_id: +$('f-category').value,
+    category_id: $('f-category').value,
     kind,
     amount: $('f-amount').value,
   };
   const note = editingId ? data.transactions.find(t => t.id === editingId)?.note : '';
   body.note = note || '';
   try {
+    const entry = parseEntry(body);
     if (editingId) {
-      await api('PUT', `/api/transactions/${editingId}`, body);
-      editingId = null;
+      store.updateTransaction(editingId, entry);
       cancelEdit();
       toast('Saved');
     } else {
-      await api('POST', '/api/transactions', body);
+      store.addTransaction(entry);
       $('f-item').value = '';
       $('f-amount').value = '';
-      toast(`Added to ${mLong(body.month)}`);
+      toast(`Added to ${mLong(entry.month)}`);
       if (isPhone()) closeSheet();
     }
-    await load();
     if (!isPhone()) $('f-item').focus();
   } catch (err) { toast(err.message, true); }
 });
@@ -729,20 +749,76 @@ function hideTip() { if (Date.now() > tipTouchUntil) $('tip').hidden = true; }
 addEventListener('scroll', () => { tipTouchUntil = 0; $('tip').hidden = true; }, { passive: true });
 
 // ---------------------------------------------------------------------------
-// Footer, heartbeat, boot
+// Footer: sync status, backup, restore, CSV
 // ---------------------------------------------------------------------------
 function renderFoot() {
-  $('data-file').textContent = data.meta.dataFile || '';
-  const lb = data.meta.lastBackup;
-  $('backup-info').textContent = lb
-    ? `Automatic daily backup · last: ${lb.replace(/^finance-|\.db$/g, '').replace('_', ' ')} · ${data.meta.backups} kept`
-    : 'No backups yet';
+  const online = navigator.onLine;
+  $('sync-state').textContent = !online
+    ? 'Offline · changes are kept on this device and sync when you reconnect'
+    : data.meta?.pendingWrites ? 'Syncing…' : 'All changes saved to your account';
+  $('sync-state').classList.toggle('warn', !online);
 }
-$('btn-backup').addEventListener('click', async () => {
-  try { const r = await api('POST', '/api/backup'); await load(); toast('Backup saved: ' + r.file); }
-  catch (err) { toast(err.message, true); }
+addEventListener('online', renderFoot);
+addEventListener('offline', renderFoot);
+
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+const today = () => new Date().toISOString().slice(0, 10);
+
+$('btn-backup').addEventListener('click', () => {
+  download(`finance-backup-${today()}.json`, JSON.stringify(store.makeBackup(data), null, 2), 'application/json');
+  toast('Backup downloaded');
 });
-$('btn-folder').addEventListener('click', () => api('POST', '/api/open-folder').catch(err => toast(err.message, true)));
+
+$('btn-csv').addEventListener('click', () => {
+  const cell = v => { const s = v === null || v === undefined ? '' : String(v); return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const rows = [['Month', 'Day', 'Item', 'Category', 'Type', 'Amount (CZK)', 'Note'],
+    ...data.transactions.map(t => [t.month, t.day, t.item, catById(t.category_id)?.name || '', t.kind, t.amount, t.note])];
+  download(`finance-${today()}.csv`, '﻿' + rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n', 'text/csv');
+});
+
+$('btn-restore').addEventListener('click', () => $('restore-file').click());
+$('restore-file').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  let backup;
+  try {
+    backup = store.readBackup(JSON.parse(await file.text()));
+  } catch (err) {
+    toast(err instanceof SyntaxError ? 'That file is not valid JSON.' : err.message, true);
+    return;
+  }
+  const n = backup.transactions.length;
+  const ok = confirm(
+    `Restore “${file.name}”?\n\n` +
+    `${n} ${n === 1 ? 'entry' : 'entries'}, ${backup.categories.length} categories and ${backup.savings.length} savings balances ` +
+    `will REPLACE everything currently in your account (${data.transactions.length} entries).\n\n` +
+    'Tip: download a backup of the current data first if you might want it back.');
+  if (!ok) return;
+  if (!navigator.onLine) { toast('Connect to the internet to restore a backup.', true); return; }
+  const btn = $('btn-restore');
+  btn.disabled = true;
+  try {
+    await store.restoreBackup(backup, (done, total) => { btn.textContent = `Restoring… ${Math.round(done / total * 100)}%`; });
+    toast(`Restored ${n} entries`);
+  } catch (err) {
+    console.error(err);
+    toast('Restore failed: ' + err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Restore from backup…';
+  }
+});
+
+$('btn-signout').addEventListener('click', async () => {
+  if (!confirm('Sign out on this device?')) return;
+  await store.signOut();
+});
 
 function render() {
   renderPeriods();
@@ -755,16 +831,58 @@ function render() {
   renderFoot();
 }
 
-async function ping() {
-  try { await api('POST', '/api/ping'); $('offline').hidden = true; }
-  catch { $('offline').hidden = false; }
-}
-setInterval(ping, 20000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) ping(); });
-
 let resizeTimer;
-addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { renderCash(); renderSavings(); }, 120); });
+addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (data.categories.length) { renderCash(); renderSavings(); } }, 120); });
+
+// ---------------------------------------------------------------------------
+// Boot: setup notice → sign-in screen → app
+// ---------------------------------------------------------------------------
+function show(screen) {
+  for (const id of ['screen-setup', 'screen-signin', 'screen-loading', 'app']) $(id).hidden = id !== screen;
+}
+
+store.onWriteError(err => {
+  console.error(err);
+  toast(err.code === 'permission-denied' ? 'Not saved: the database refused this change.' : 'Not saved: ' + err.message, true);
+});
 
 $('f-month').value = period === 'all' ? nowMonth() : period;
 prefillDay();
-load().catch(err => { $('offline').hidden = false; console.error(err); });
+
+let unsubscribe = null;
+if (!store.configured) {
+  show('screen-setup');
+} else {
+  show('screen-loading');
+  store.onUser(async user => {
+    if (unsubscribe) { unsubscribe(); unsubscribe = null; }
+    if (!user) {
+      data = { categories: [], transactions: [], savings: [], meta: {} };
+      show('screen-signin');
+      return;
+    }
+    $('who').textContent = user.displayName || user.email || 'your Google account';
+    show('screen-loading');
+    try { await store.ensureUser(); } catch (err) { console.warn('Could not check account setup:', err); }
+    unsubscribe = store.subscribe(next => { show('app'); receive(next); }, err => {
+      console.error(err);
+      toast('Could not load your data: ' + err.message, true);
+    });
+  });
+}
+
+$('btn-signin').addEventListener('click', async () => {
+  $('signin-error').hidden = true;
+  try { await store.signIn(); }
+  catch (err) {
+    console.error(err);
+    $('signin-error').textContent = err.code === 'auth/unauthorized-domain'
+      ? `This web address (${location.hostname}) is not yet allowed in Firebase → Authentication → Settings → Authorized domains.`
+      : 'Sign-in failed: ' + (err.message || err.code);
+    $('signin-error').hidden = false;
+  }
+});
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker not registered:', err));
+}

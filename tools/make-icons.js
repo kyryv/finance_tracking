@@ -71,5 +71,5 @@ fs.writeFileSync(path.join(out, 'icon-192.png'), png(192, { rounded: true, scale
 fs.writeFileSync(path.join(out, 'icon-512.png'), png(512, { rounded: true, scale: 1 }));
 fs.writeFileSync(path.join(out, 'maskable-512.png'), png(512, { rounded: false, scale: 0.92 }));
 fs.writeFileSync(path.join(out, 'apple-touch-icon.png'), png(180, { rounded: false, scale: 1 }));
-fs.writeFileSync(path.join(root, 'app.ico'), ico([16, 24, 32, 48, 64, 128, 256]));
+fs.writeFileSync(path.join(out, 'app.ico'), ico([16, 24, 32, 48, 64, 128, 256]));
 console.log('icons written');

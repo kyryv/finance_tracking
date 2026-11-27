@@ -246,7 +246,6 @@ button, .btn {
   box-shadow: 0 6px 24px rgba(0,0,0,.2);
 }
 .toast.err { background: var(--down-bad); color: #fff; }
-.offline { position: sticky; top: 0; z-index: 40; background: var(--down-bad); color: #fff; text-align: center; padding: 10px; font-size: 0.85rem; }
 
 dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); padding: 20px; width: min(360px, 92vw); }
 dialog::backdrop { background: rgba(0,0,0,.35); }
@@ -328,3 +327,21 @@ dialog form { display: grid; gap: 12px; }
 @media (max-width: 340px) {
   .tiles, .sav-tiles { grid-template-columns: 1fr; }
 }
+
+/* Sign-in / setup / loading screens -------------------------------------- */
+.screen {
+  min-height: 100vh; min-height: 100dvh; display: grid; place-items: center;
+  padding: calc(24px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+}
+.gate { max-width: 400px; width: 100%; text-align: center; padding: 32px 26px; display: grid; justify-items: center; gap: 10px; }
+.gate h1 { font-size: 1.5rem; margin-top: 6px; }
+.gate p { color: var(--ink-2); margin: 0 0 10px; line-height: 1.55; }
+.gate img { border-radius: 14px; }
+.google { height: 46px; padding: 0 20px; gap: 10px; font-size: 0.95rem; width: 100%; }
+.google svg { background: #fff; border-radius: 50%; padding: 3px; width: 24px; height: 24px; }
+.err { color: var(--down-bad); font-size: 0.85rem; }
+.pulse { animation: pulse 1.2s ease-in-out infinite; border-radius: 14px; }
+@keyframes pulse { 50% { opacity: 0.45; transform: scale(0.96); } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+#sync-state.warn { color: var(--down-bad); }
+button:disabled { opacity: 0.6; cursor: progress; }
